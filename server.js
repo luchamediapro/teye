@@ -14,7 +14,7 @@ app.get('/api/channels', (req, res) => {
     res.json(resolver.channels);
 });
 
-// API para el player
+// 1. API que el reproductor consulta
 app.get('/api/resolve/:code', (req, res) => {
     const code = req.params.code;
     const force = req.query.force === 'true';
@@ -22,17 +22,17 @@ app.get('/api/resolve/:code', (req, res) => {
     resolver.resolve(code, (err, result) => {
         if (err) return res.status(404).json({ error: err.message });
 
-        // En lugar de devolver la URL directa, la pasamos por nuestro proxy de manifiesto
+        // ¡AQUÍ ESTÁ EL TRUCO! Devolvemos la ruta del proxy, no la URL directa
         const proxyUrl = `/proxy-manifest?url=${encodeURIComponent(result.url)}&ref=${encodeURIComponent(result.headers.Referer)}`;
         
         res.json({
-            url: proxyUrl, // El player usará esta URL
+            url: proxyUrl,
             isHls: true
         });
     }, { force: force });
 });
 
-// PROXY DE SOLO MANIFIESTO (Gasta apenas unos KB de ancho de banda)
+// 2. Proxy que solo descarga el .m3u8, le añade CORS y arregla los enlaces .ts
 app.get('/proxy-manifest', (req, res) => {
     const targetUrl = req.query.url;
     const referer = req.query.ref || 'https://www.tvplusgratis.org/';
@@ -54,26 +54,22 @@ app.get('/proxy-manifest', (req, res) => {
 
     const proxyReq = client.request(options, (proxyRes) => {
         if (proxyRes.statusCode !== 200) {
-            res.status(proxyRes.statusCode).send('Error from origin');
+            res.status(proxyRes.statusCode).send('Error del servidor de origen');
             return;
         }
 
         let body = '';
         proxyRes.on('data', chunk => body += chunk);
         proxyRes.on('end', () => {
-            // Reescribimos las URLs de los .ts para que sean relativas o absolutas al origen
-            // Si el origen manda URLs relativas, el navegador intentará bajarlas de TU dominio. 
-            // Hay que convertirlas a absolutas apuntando al origen.
+            // Convertimos las rutas de los .ts a rutas absolutas (del servidor de origen)
             const baseUrl = `${parsedUrl.protocol}//${parsedUrl.host}${parsedUrl.pathname.substring(0, parsedUrl.pathname.lastIndexOf('/') + 1)}`;
             
             const rewritten = body.replace(/^(?!#)(.+)$/gm, (match) => {
-                // Si la línea ya es una URL absoluta, la dejamos
                 if (match.startsWith('http://') || match.startsWith('https://')) return match;
-                // Si es relativa, la unimos a la base
                 return new URL(match, baseUrl).href;
             });
 
-            // Añadimos CORS para que el navegador acepte el manifiesto
+            // Le decimos al navegador "esto es un m3u8, puedes leerlo desde tu web"
             res.setHeader('Access-Control-Allow-Origin', '*');
             res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
             res.send(rewritten);
@@ -81,7 +77,7 @@ app.get('/proxy-manifest', (req, res) => {
     });
 
     proxyReq.on('error', (err) => {
-        console.error('Manifest Proxy Error:', err);
+        console.error('Error en Proxy:', err);
         res.status(500).send('Proxy Error');
     });
 
