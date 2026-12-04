@@ -1,25 +1,40 @@
 "use strict";
-var http = require("http"),
+var tv = {_bestBridge: "live"},
+    http = require("http"),
     https = require("https"),
     urlmod = require("url"),
     dnsx = null;
 try { dnsx = require("./dnsx") } catch(e) { dnsx = null }
 
 var MAX_BODY = 4e6,
-    REQUEST_TIMEOUT = 5000,
+    REQUEST_TIMEOUT = 3500,
     FORCE_KEEP_MS = 6e5,
-    // Lista de canales de La18HD
     CHANNELS = [
-        {name:"ESPN", code:"espn"},
-        {name:"ESPN 2", code:"espn2"},
-        {name:"ESPN 3", code:"espn3"},
-        {name:"ESPN 4", code:"espn4"},
-        {name:"Fox Sports", code:"foxsports"},
-        {name:"Fox Sports 2", code:"foxsports2"},
-        {name:"TUDN", code:"tudn"},
-        {name:"Azteca Deportes", code:"aztecadeportes"},
-        {name:"TyC Sports", code:"tycsports"},
-        {name:"DSports", code:"directvsports"}
+        {name:"DSports / DirecTV Sports",code:"directvsports",page:"https://www.tvplusgratis.org/directv-sports-en-vivo.php"},
+        {name:"DSports 2",code:"directvsports2",page:"https://www.tvplusgratis.org/directv-sports-2-en-vivo.php"},
+        {name:"DSports +",code:"directvsportsplus",page:"https://www.tvplusgratis.org/directv-sports-plus-en-vivo.php"},
+        {name:"ESPN",code:"espn",page:"https://www.tvplusgratis.org/espn-en-vivo.php"},
+        {name:"ESPN 2",code:"espn2",page:"https://www.tvplusgratis.org/espn-2-en-vivo.php"},
+        {name:"ESPN 3",code:"espn3",page:"https://www.tvplusgratis.org/espn-3-en-vivo.php"},
+        {name:"ESPN 4",code:"espn4",page:"https://www.tvplusgratis.org/espn-4-en-vivo.php"},
+        {name:"ESPN 5",code:"espn5",page:"https://www.tvplusgratis.org/espn-5-en-vivo.php"},
+        {name:"ESPN 6",code:"espn6",page:"https://www.tvplusgratis.org/espn-6-en-vivo.php"},
+        {name:"ESPN 7",code:"espn7",page:"https://www.tvplusgratis.org/espn-7-en-vivo.php"},
+        {name:"ESPN Premium",code:"espnpremiumlat",page:"https://www.tvplusgratis.org/espn-premium-en-vivo.php"},
+        {name:"ESPN México",code:"espnmexico",page:"https://www.tvplusgratis.org/espn-mexico-en-vivo.php"},
+        {name:"ESPN 2 México",code:"espn2mexico",page:"https://www.tvplusgratis.org/espn-2-mexico-en-vivo.php"},
+        {name:"ESPN 3 México",code:"espn3mexico",page:"https://www.tvplusgratis.org/espn-3-mexico-en-vivo.php"},
+        {name:"ESPN 4 México",code:"espn4mexico",page:"https://www.tvplusgratis.org/espn-4-mexico-en-vivo.php"},
+        {name:"ESPN 5 México",code:"espn5mexico",page:"https://www.tvplusgratis.org/espn-5-mexico-en-vivo.php"},
+        {name:"TyC Sports",code:"tycsports",page:"https://www.tvplusgratis.org/tyc-sports-en-vivo.php"},
+        {name:"TUDN",code:"tudn",page:"https://www.tvplusgratis.org/tudn-en-vivo.php"},
+        {name:"Sky Sports La Liga",code:"skysportslaliga",page:"https://www.tvplusgratis.org/sky-sports-la-liga-en-vivo.php"},
+        {name:"Movistar Liga de Campeones",code:"movistarligadecampeones",page:"https://www.tvplusgratis.org/movistar-liga-campeones-en-vivo.php"},
+        {name:"Fox Sports",code:"foxsports",page:"https://www.tvplusgratis.org/fox-sports-en-vivo.php"},
+        {name:"Liga 1",code:"liga1",page:"https://www.tvplusgratis.org/liga-1-en-vivo.php"},
+        {name:"Liga 1 Max",code:"liga1max",page:"https://www.tvplusgratis.org/liga-1-max-en-vivo.php"},
+        {name:"Azteca Deportes",code:"aztecadeportes",page:"https://www.tvplusgratis.org/azteca-deportes-en-vivo.php"},
+        {name:"Bein Sports Xtra",code:"beinsportsxtra",page:"https://www.tvplusgratis.org/bein-sports-xtra-en-vivo.php"}
     ],
     cache = {},
     deadUntil = {},
@@ -65,11 +80,29 @@ function requestOnce(e, t, r, s) {
 
 function httpGet(e, t, r, s) { requestOnce(e, t, r, s) }
 
-// Función MODIFICADA para extraer la URL del m3u8 del HTML de La18HD
+function findPlaylist(e) {
+    var t = /https?:\/\/[^\s'"<>`\\]*\/playlist\/[0-9]+\/index\.m3u8\?token=[a-zA-Z0-9_-]+/.exec(e || "");
+    return t ? t[0] : "";
+}
+
+function findStreamBridge(e) {
+    var t = /https?:\/\/[^\s'"<>`\\]*\/stream\.php\?[^\s'"<>`\\]+/.exec(e || "");
+    return t ? t[0] : "";
+}
+
+// NUEVA FUNCIÓN PARA EXTRAER DE LA18HD
 function findLa18Url(html) {
-    // Expresión regular mejorada: busca cualquier URL que termine en .m3u8 (con o sin token)
-    var match = /(https?:\/\/[^"'\s\\]+\.m3u8[^"'\s\\]*)/i.exec(html);
+    // Busca la URL del m3u8 con token dentro del código de la18hd
+    var match = /src\s*:\s*["'](https?:\/\/[^"']+\.m3u8\?token=[^"']+)["']/i.exec(html);
     return match ? match[1] : "";
+}
+
+function expiryFromToken(e) {
+    var t = /token=([^&]+)/.exec(e || "");
+    if (!t) return 0;
+    var r, s, o = String(t[1]).split("-");
+    for (r = 0; r < o.length; r++) if ((s = parseInt(o[r], 10)) && s > 1e9 && s < 4e9) return 1e3 * s;
+    return 0;
 }
 
 function cacheGet(e) {
@@ -78,42 +111,66 @@ function cacheGet(e) {
 }
 
 function store(e, t, r) {
-    // Como el token de La18HD puede expirar rápido, le damos un tiempo de caché corto (ej. 5 minutos)
-    return cache[e] = { url: t, headers: { "User-Agent": "Mozilla/5.0", Referer: r || "" }, expiresAt: now() + 3e5, at: now() }, cache[e];
+    var s = expiryFromToken(t), o = s && s > now() ? s - 6e4 : now() + 27e5;
+    return cache[e] = { url: t, headers: { "User-Agent": "Mozilla/5.0", Referer: r || "" }, expiresAt: o, at: now() }, cache[e];
 }
 
 function resolve(e, t, r) {
     var s = String(e || "").replace(/^tvplus:/i, "").toLowerCase(), o = !(!r || !r.force), n = cacheGet(s);
-    
-    // Si está en caché y no se fuerza, devolvemos la URL
     if (n && (!o || now() - (n.at || 0) < FORCE_KEEP_MS)) return t(null, { url: n.url, headers: n.headers, isHls: !0 });
     if (!o && hostDeadUntil && now() < hostDeadUntil) return t(new Error("Fuente temporalmente fuera de línea"));
-
-    // Construimos la URL de La18HD para este canal
-    var la18Url = "https://la18hd.su/vivo/canales.php?stream=" + s;
     
-    // Hacemos la petición a La18HD
-    httpGet(la18Url, {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"}, 7000, function(err, html, status) {
-        if (err || status !== 200) {
-            lastError = "Error conectando a La18HD: " + (err ? err.message : status);
-            deadUntil[s] = now() + 6e4;
-            return t(new Error(lastError));
-        }
-
-        // Extraemos la URL del m3u8
+    // --- LÓGICA PARA LA18HD (Prioridad si el canal está en su lista) ---
+    // Si quieres probar la18hd, descomenta la siguiente sección y pon los canales que tenga la18hd
+    /*
+    var la18Url = "https://la18hd.su/vivo/canales.php?stream=" + s;
+    httpGet(la18Url, {"User-Agent": "Mozilla/5.0"}, 5000, function(err, html, status) {
+        if (err || status !== 200) return t(new Error("Error al conectar con La18HD"));
         var m3u8Url = findLa18Url(html);
-        
         if (m3u8Url) {
-            // La18HD protege el video, el Referer correcto es su propio sitio
-            var referer = "https://la18hd.su/";
-            var stored = store(s, m3u8Url, referer);
+            var stored = store(s, m3u8Url, la18Url);
             return t(null, { url: stored.url, headers: stored.headers, isHls: !0 });
-        } else {
-            lastError = "No se encontró el enlace .m3u8 en La18HD";
-            deadUntil[s] = now() + 6e4;
-            return t(new Error(lastError));
         }
+        // Si falla, sigue con TvPlus
+        fallbackTvPlus();
     });
+    */
+    // ------------------------------------------------------------------
+
+    // Lógica original de TvPlus
+    fallbackTvPlus();
+
+    function fallbackTvPlus() {
+        if (!o && deadUntil[s] && now() < deadUntil[s]) return t(new Error("Señal no disponible (" + s + "); reintenta en 1 min"));
+        var p, a = "https://www.tvplusgratis.org/" + s + "-en-vivo.php";
+        for (p = 0; p < CHANNELS.length; p++) if (CHANNELS[p].code === s) { a = CHANNELS[p].page; break; }
+        var _bAll = ["live", "live2", "live3", "live4"], _bBest = tv._bestBridge || "live",
+            i = [_bBest].concat(_bAll.filter(function(x) { return x !== _bBest })), l = "",
+            c = function(e) { lastError = String(e || "").slice(0, 160), deadUntil[s] = now() + 6e4, t(new Error(lastError || "No se pudo resolver (" + s + ")")) },
+            u = function(e, r) { var o = store(s, e, r); t(null, { url: o.url, headers: o.headers, isHls: !0 }) },
+            v = function(e) {
+                if (e >= i.length) return c("Señal no disponible en la fuente (" + s + ")" + (l ? " [" + l + "]" : ""));
+                var t = "https://www.tvplusgratis.org/" + i[e] + "/core.php?canal=" + s;
+                httpGet(t, { "User-Agent": "Mozilla/5.0", Referer: a, Accept: "text/html,*/*" }, 3500, function(r, s, o) {
+                    if (r || 200 !== o || !s) return l = r ? r.message : "bridge HTTP " + o, 
+                        r && /tiempo agotado|timed out|ECONNREFUSED|ETIMEDOUT/i.test(r.message) ? (hostDeadUntil = now() + 6e4, c("Servidor no responde (" + r.message + ")")) : v(e + 1);
+                    var n = decodeHtml(s), p = findPlaylist(n);
+                    if (p) return tv._bestBridge = i[e], u(p, t);
+                    var i = findStreamBridge(n);
+                    if (!i) return l = "sin stream.php", v(e + 1);
+                    httpGet(i, { "User-Agent": "Mozilla/5.0", Referer: a, Accept: "text/html,*/*" }, 6e3, function(t, r, s) {
+                        if (t || 200 !== s || !r) return l = t ? t.message : "stream.php HTTP " + s, v(e + 1);
+                        var o = findPlaylist(decodeHtml(r));
+                        if (!o) return l = "sin playlist", v(e + 1);
+                        httpGet(o, { "User-Agent": "Mozilla/5.0", Referer: i }, 6e3, function(t, r, s) {
+                            if (!t && 200 === s && r && /#EXTM3U/i.test(r)) return tv._bestBridge = i[e], u(o, i);
+                            l = "manifiesto HTTP " + (t ? "error" : s), v(e + 1);
+                        });
+                    });
+                });
+            };
+        v(0);
+    }
 }
 
 function diag() {
