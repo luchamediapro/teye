@@ -65,10 +65,10 @@ function requestOnce(e, t, r, s) {
 
 function httpGet(e, t, r, s) { requestOnce(e, t, r, s) }
 
-// Función para extraer la URL del m3u8 del HTML de La18HD
+// Función MODIFICADA para extraer la URL del m3u8 del HTML de La18HD
 function findLa18Url(html) {
-    // Busca el patrón exacto: src: "https://.../mono.m3u8?token=..."
-    var match = /src\s*:\s*["'](https?:\/\/[^"']+\.m3u8\?token=[^"']+)["']/i.exec(html);
+    // Expresión regular mejorada: busca cualquier URL que termine en .m3u8 (con o sin token)
+    var match = /(https?:\/\/[^"'\s\\]+\.m3u8[^"'\s\\]*)/i.exec(html);
     return match ? match[1] : "";
 }
 
