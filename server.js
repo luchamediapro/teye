@@ -10,11 +10,17 @@ const PORT = process.env.PORT || 3000;
 
 app.use(express.static(path.join(__dirname, 'public')));
 
+// 1. RUTA DE SALUD PARA RENDER (La que faltaba)
+app.get('/health', (req, res) => {
+    res.status(200).send('OK');
+});
+
+// 2. Lista de canales
 app.get('/api/channels', (req, res) => {
     res.json(resolver.channels);
 });
 
-// 1. API que el reproductor consulta
+// 3. API que el reproductor consulta
 app.get('/api/resolve/:code', (req, res) => {
     const code = req.params.code;
     const force = req.query.force === 'true';
@@ -32,7 +38,7 @@ app.get('/api/resolve/:code', (req, res) => {
     }, { force: force });
 });
 
-// 2. Proxy que solo descarga el .m3u8, le añade CORS y arregla los enlaces .ts
+// 4. Proxy que solo descarga el .m3u8, le añade CORS y arregla los enlaces .ts
 app.get('/proxy-manifest', (req, res) => {
     const targetUrl = req.query.url;
     const referer = req.query.ref || 'https://www.tvplusgratis.org/';
