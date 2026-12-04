@@ -1,22 +1,230 @@
-<!-- En la sección del video de tu index.html -->
-<div class="video-container" id="videoContainer" style="position: relative; padding-bottom: 56.25%; height: 0; overflow: hidden;">
-    <iframe id="embedFrame" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: none;" allowfullscreen allow="autoplay; fullscreen"></iframe>
-</div>
-
-<script>
-// Dentro de tu función playChannel:
-function playChannel(force) {
-    const code = select.value;
-    if (!code) return;
-
-    // Ocultamos el video nativo y mostramos el iframe
-    document.getElementById('video').style.display = 'none';
-    document.getElementById('videoContainer').style.display = 'block';
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TVPlus Player - LuchaMedia</title>
+    <!-- Cargar hls.js desde CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <style>
+        body { 
+            font-family: system-ui, -apple-system, sans-serif; 
+            max-width: 900px; 
+            margin: 20px auto; 
+            padding: 0 15px; 
+            background-color: #f4f4f9;
+            color: #333;
+        }
+        h1 { text-align: center; color: #222; }
+        .controls {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+        select, button { 
+            padding: 10px 15px; 
+            font-size: 16px; 
+            border-radius: 6px;
+            border: 1px solid #ccc;
+            cursor: pointer;
+        }
+        button {
+            background-color: #007bff;
+            color: white;
+            border: none;
+            transition: background 0.2s;
+        }
+        button:hover { background-color: #0056b3; }
+        button:disabled { background-color: #999; cursor: not-allowed; }
+        #forceBtn { background-color: #dc3545; }
+        #forceBtn:hover { background-color: #c82333; }
+        
+        .video-container {
+            position: relative;
+            width: 100%;
+            background: #000;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            min-height: 400px;
+        }
+        video { 
+            width: 100%; 
+            display: block;
+            min-height: 400px;
+            max-height: 600px;
+        }
+        iframe {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            border: none;
+            display: none; /* Oculto por defecto */
+        }
+        #status { 
+            margin-top: 15px; 
+            text-align: center;
+            font-weight: bold;
+            color: #666; 
+            min-height: 24px;
+        }
+        #status.error { color: #dc3545; }
+        #status.success { color: #28a745; }
+    </style>
+</head>
+<body>
+    <h1>TVPlus en Vivo</h1>
     
-    // Usamos el iframe del servidor, pero con el truco para que no bloquee
-    const embedUrl = `https://la18hd.su/vivo/canales.php?stream=${code}`;
-    document.getElementById('embedFrame').src = embedUrl;
+    <div class="controls">
+        <select id="channelSelect">
+            <option value="">Cargando canales...</option>
+        </select>
+        <button id="playBtn">Reproducir</button>
+        <button id="forceBtn">Forzar (Refrescar)</button>
+    </div>
+
+    <div class="video-container" id="videoContainer">
+        <video id="video" controls autoplay muted playsinline></video>
+        <iframe id="embedFrame" allowfullscreen allow="autoplay; fullscreen"></iframe>
+    </div>
     
-    setStatus('Cargando en iframe...');
-}
-</script>
+    <div id="status">Selecciona un canal para comenzar.</div>
+
+    <script>
+        const video = document.getElementById('video');
+        const embedFrame = document.getElementById('embedFrame');
+        const select = document.getElementById('channelSelect');
+        const playBtn = document.getElementById('playBtn');
+        const forceBtn = document.getElementById('forceBtn');
+        const statusDiv = document.getElementById('status');
+        let hls = null;
+
+        // Función para actualizar el estado visual
+        function setStatus(msg, type = '') {
+            statusDiv.textContent = msg;
+            statusDiv.className = type;
+        }
+
+        // Cargar lista de canales al iniciar
+        fetch('/api/channels')
+            .then(res => res.json())
+            .then(channels => {
+                if (channels.length === 0) {
+                    setStatus('No hay canales disponibles.', 'error');
+                    return;
+                }
+                select.innerHTML = channels.map(c => 
+                    `<option value="${c.code}">${c.name}</option>`
+                ).join('');
+                setStatus('Canales cargados. Selecciona uno y dale Reproducir.');
+            })
+            .catch(err => {
+                setStatus('Error cargando canales: ' + err.message, 'error');
+            });
+
+        // Función principal para reproducir
+        function playChannel(force = false) {
+            const code = select.value;
+            if (!code) {
+                setStatus('Por favor, selecciona un canal.', 'error');
+                return;
+            }
+
+            setStatus('Resolviendo stream...');
+            playBtn.disabled = true;
+            forceBtn.disabled = true;
+            
+            // Limpiar reproductores anteriores
+            if (hls) {
+                hls.destroy();
+                hls = null;
+            }
+            video.src = '';
+            video.style.display = 'block';
+            embedFrame.style.display = 'none';
+            embedFrame.src = '';
+
+            // Petición al backend para obtener la URL (que ahora viene de Cloudflare)
+            fetch(`/api/resolve/${code}?force=${force}`)
+                .then(res => {
+                    if (!res.ok) return res.json().then(e => { throw new Error(e.error || 'Error del servidor'); });
+                    return res.json();
+                })
+                .then(data => {
+                    if (!data.url) throw new Error('No se recibió URL del stream');
+                    
+                    const streamUrl = data.url; 
+                    setStatus('Cargando video...');
+
+                    if (Hls.isSupported()) {
+                        hls = new Hls({
+                            maxBufferLength: 10,
+                            backBufferLength: 30,
+                            enableWorker: true,
+                            lowLatencyMode: true
+                        });
+                        
+                        hls.loadSource(streamUrl);
+                        hls.attachMedia(video);
+                        
+                        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+                            video.play().catch(e => {
+                                setStatus('Haz clic en el video para reproducir (política de autoplay).', 'success');
+                            });
+                            setStatus(`Reproduciendo: ${code}`, 'success');
+                            playBtn.disabled = false;
+                            forceBtn.disabled = false;
+                        });
+                        
+                        hls.on(Hls.Events.ERROR, (event, data) => {
+                            if (data.fatal) {
+                                switch (data.type) {
+                                    case Hls.ErrorTypes.NETWORK_ERROR:
+                                        setStatus('Error de red: No se pudo cargar el video (posible 403).', 'error');
+                                        hls.destroy();
+                                        break;
+                                    case Hls.ErrorTypes.MEDIA_ERROR:
+                                        setStatus('Error de medios intentando recuperar...');
+                                        hls.recoverMediaError();
+                                        break;
+                                    default:
+                                        setStatus('Error fatal de reproducción: ' + data.details, 'error');
+                                        hls.destroy();
+                                        break;
+                                }
+                                playBtn.disabled = false;
+                                forceBtn.disabled = false;
+                            }
+                        });
+                    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                        // Fallback nativo para Safari
+                        video.src = streamUrl;
+                        video.addEventListener('loadedmetadata', () => {
+                            video.play();
+                            setStatus(`Reproduciendo (nativo): ${code}`, 'success');
+                            playBtn.disabled = false;
+                            forceBtn.disabled = false;
+                        });
+                    } else {
+                        setStatus('Tu navegador no soporta HLS.', 'error');
+                        playBtn.disabled = false;
+                        forceBtn.disabled = false;
+                    }
+                })
+                .catch(err => {
+                    setStatus('Error: ' + err.message, 'error');
+                    playBtn.disabled = false;
+                    forceBtn.disabled = false;
+                });
+        }
+
+        // Eventos de los botones
+        playBtn.addEventListener('click', () => playChannel(false));
+        forceBtn.addEventListener('click', () => playChannel(true));
+    </script>
+</body>
+</html>
