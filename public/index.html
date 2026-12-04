@@ -1,1 +1,111 @@
-<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#090909"><title>LUCHAMEDIA | TV en vivo</title><link rel="stylesheet" href="/style.css"><script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script></head><body><header><a class="brand" href="/">LUCHA<span>MEDIA</span></a><b>● TV EN VIVO</b></header><main><section><div class="screen"><video id="video" controls playsinline></video><div id="placeholder"><strong>▶</strong><h2>Selecciona un canal</h2><p>Elige una señal de la lista</p></div></div><div class="now"><div><small>REPRODUCIENDO</small><h3 id="title">Ningún canal seleccionado</h3></div><span id="status">LISTO</span></div><p class="note">El video se solicita directamente desde la fuente HLS configurada; Render no retransmite segmentos.</p></section><aside><h2>Canales disponibles</h2><input id="search" placeholder="Buscar canal..."><div id="channels">Cargando...</div></aside></main><footer>LUCHAMEDIA.ES</footer><script src="/app.js"></script></body></html>
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TVPlus Player</title>
+    <!-- Cargar hls.js desde CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <style>
+        body { font-family: sans-serif; max-width: 900px; margin: 20px auto; padding: 0 10px; }
+        select, button { padding: 10px; font-size: 16px; margin: 5px 0; }
+        video { width: 100%; background: #000; margin-top: 20px; border-radius: 8px; }
+        #status { margin-top: 10px; color: #666; }
+    </style>
+</head>
+<body>
+    <h1>TVPlus en Vivo</h1>
+    
+    <div>
+        <select id="channelSelect">
+            <option value="">Cargando canales...</option>
+        </select>
+        <button id="playBtn">Reproducir</button>
+        <button id="forceBtn">Forzar (Refrescar)</button>
+    </div>
+
+    <video id="video" controls autoplay muted></video>
+    <div id="status"></div>
+
+    <script>
+        const video = document.getElementById('video');
+        const select = document.getElementById('channelSelect');
+        const playBtn = document.getElementById('playBtn');
+        const forceBtn = document.getElementById('forceBtn');
+        const statusDiv = document.getElementById('status');
+        let hls = null;
+
+        // Cargar lista de canales al iniciar
+        fetch('/api/channels')
+            .then(res => res.json())
+            .then(channels => {
+                select.innerHTML = channels.map(c => 
+                    `<option value="${c.code}">${c.name}</option>`
+                ).join('');
+                statusDiv.textContent = 'Canales cargados. Selecciona uno.';
+            })
+            .catch(err => {
+                statusDiv.textContent = 'Error cargando canales: ' + err.message;
+            });
+
+        function playChannel(force = false) {
+            const code = select.value;
+            if (!code) return;
+
+            statusDiv.textContent = 'Resolviendo stream...';
+            
+            // Destruir instancia previa de Hls si existe
+            if (hls) {
+                hls.destroy();
+                hls = null;
+            }
+
+            fetch(`/api/resolve/${code}?force=${force}`)
+                .then(res => {
+                    if (!res.ok) throw new Error('No se pudo resolver el canal');
+                    return res.json();
+                })
+                .then(data => {
+                    const streamUrl = data.url;
+                    statusDiv.textContent = 'Cargando video...';
+
+                    if (Hls.isSupported()) {
+                        hls = new Hls({
+                            // Configuración opcional para baja latencia
+                            maxBufferLength: 10,
+                            backBufferLength: 30
+                        });
+                        hls.loadSource(streamUrl);
+                        hls.attachMedia(video);
+                        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+                            video.play().catch(e => {
+                                statusDiv.textContent = 'Haz clic en el video para reproducir (política de autoplay).';
+                            });
+                            statusDiv.textContent = 'Reproduciendo: ' + code;
+                        });
+                        hls.on(Hls.Events.ERROR, (event, data) => {
+                            if (data.fatal) {
+                                statusDiv.textContent = 'Error de reproducción: ' + data.details;
+                            }
+                        });
+                    } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                        // Fallback para Safari nativo
+                        video.src = streamUrl;
+                        video.addEventListener('loadedmetadata', () => {
+                            video.play();
+                        });
+                        statusDiv.textContent = 'Reproduciendo (nativo): ' + code;
+                    } else {
+                        statusDiv.textContent = 'Tu navegador no soporta HLS.';
+                    }
+                })
+                .catch(err => {
+                    statusDiv.textContent = 'Error: ' + err.message;
+                });
+        }
+
+        playBtn.addEventListener('click', () => playChannel(false));
+        forceBtn.addEventListener('click', () => playChannel(true));
+    </script>
+</body>
+</html>
