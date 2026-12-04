@@ -1,86 +1,92 @@
 const express = require('express');
 const path = require('path');
+const https = require('https');
+const http = require('http');
+const { URL } = require('url');
 const resolver = require('./resolver');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Servir archivos estáticos (el reproductor HTML)
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Headers que simulan un embed legítimo (por si el player los necesita)
-const EMBED_HEADERS = {
-    'Referer': 'https://www.tvplusgratis.org/',
-    'Origin': 'https://www.tvplusgratis.org',
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-};
-
-// API: Listar todos los canales disponibles
 app.get('/api/channels', (req, res) => {
     res.json(resolver.channels);
 });
 
-// API: Resolver un canal y devolver URL + headers de embed
+// API para el player
 app.get('/api/resolve/:code', (req, res) => {
     const code = req.params.code;
     const force = req.query.force === 'true';
 
     resolver.resolve(code, (err, result) => {
-        if (err) {
-            console.error(`Error resolviendo ${code}:`, err.message);
-            return res.status(404).json({ error: err.message });
-        }
+        if (err) return res.status(404).json({ error: err.message });
 
+        // En lugar de devolver la URL directa, la pasamos por nuestro proxy de manifiesto
+        const proxyUrl = `/proxy-manifest?url=${encodeURIComponent(result.url)}&ref=${encodeURIComponent(result.headers.Referer)}`;
+        
         res.json({
-            url: result.url,
-            headers: {
-                ...EMBED_HEADERS,
-                Referer: (result.headers && result.headers.Referer) || EMBED_HEADERS.Referer
-            }
+            url: proxyUrl, // El player usará esta URL
+            isHls: true
         });
     }, { force: force });
 });
 
-// Página de embed con iframe (NO consume ancho de banda de Render)
-// Uso: /embed/espn  ->  carga el embed oficial dentro de un iframe
-app.get('/embed/:code', (req, res) => {
-    const code = req.params.code;
+// PROXY DE SOLO MANIFIESTO (Gasta apenas unos KB de ancho de banda)
+app.get('/proxy-manifest', (req, res) => {
+    const targetUrl = req.query.url;
+    const referer = req.query.ref || 'https://www.tvplusgratis.org/';
+    if (!targetUrl) return res.status(400).send('Missing url');
 
-    // Buscamos el canal en el catálogo para validar
-    const channel = resolver.channels.find(c => c.code === code);
-    if (!channel) {
-        return res.status(404).send('Canal no encontrado');
-    }
+    const parsedUrl = new URL(targetUrl);
+    const client = parsedUrl.protocol === 'https:' ? https : http;
 
-    // URL del embed oficial. Ajusta la ruta si el sitio usa otra.
-    // Patrones comunes: /embed.php?canal=CODE  |  /player.php?canal=CODE
-    const embedUrl = `https://www.tvplusgratis.org/embed.php?canal=${encodeURIComponent(code)}`;
+    const options = {
+        hostname: parsedUrl.hostname,
+        port: parsedUrl.port || (parsedUrl.protocol === 'https:' ? 443 : 80),
+        path: parsedUrl.pathname + parsedUrl.search,
+        method: 'GET',
+        headers: {
+            'Referer': referer,
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+        }
+    };
 
-    // HTML mínimo con iframe a pantalla completa
-    res.send(`<!DOCTYPE html>
-<html lang="es">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>${channel.name} - En Vivo</title>
-    <style>
-        html, body { margin: 0; padding: 0; height: 100%; background: #000; }
-        iframe { width: 100%; height: 100%; border: 0; }
-    </style>
-</head>
-<body>
-    <iframe
-        src="${embedUrl}"
-        allowfullscreen
-        allow="autoplay; fullscreen; encrypted-media"
-        referrerpolicy="no-referrer-when-downgrade">
-    </iframe>
-</body>
-</html>`);
+    const proxyReq = client.request(options, (proxyRes) => {
+        if (proxyRes.statusCode !== 200) {
+            res.status(proxyRes.statusCode).send('Error from origin');
+            return;
+        }
+
+        let body = '';
+        proxyRes.on('data', chunk => body += chunk);
+        proxyRes.on('end', () => {
+            // Reescribimos las URLs de los .ts para que sean relativas o absolutas al origen
+            // Si el origen manda URLs relativas, el navegador intentará bajarlas de TU dominio. 
+            // Hay que convertirlas a absolutas apuntando al origen.
+            const baseUrl = `${parsedUrl.protocol}//${parsedUrl.host}${parsedUrl.pathname.substring(0, parsedUrl.pathname.lastIndexOf('/') + 1)}`;
+            
+            const rewritten = body.replace(/^(?!#)(.+)$/gm, (match) => {
+                // Si la línea ya es una URL absoluta, la dejamos
+                if (match.startsWith('http://') || match.startsWith('https://')) return match;
+                // Si es relativa, la unimos a la base
+                return new URL(match, baseUrl).href;
+            });
+
+            // Añadimos CORS para que el navegador acepte el manifiesto
+            res.setHeader('Access-Control-Allow-Origin', '*');
+            res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+            res.send(rewritten);
+        });
+    });
+
+    proxyReq.on('error', (err) => {
+        console.error('Manifest Proxy Error:', err);
+        res.status(500).send('Proxy Error');
+    });
+
+    proxyReq.end();
 });
-
-// Ruta de salud para Render
-app.get('/health', (req, res) => res.send('OK'));
 
 app.listen(PORT, '0.0.0.0', () => {
     console.log(`Servidor escuchando en http://0.0.0.0:${PORT}`);
