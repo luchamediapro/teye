@@ -1,0 +1,14 @@
+ "use strict";
+const express=require("express");
+const path=require("path");
+const resolver=require("./resolvers/tvplus");
+const app=express();
+const PORT=Number(process.env.PORT)||3000;
+app.disable("x-powered-by");
+app.use(express.static(path.join(__dirname,"public")));
+app.get("/health",(_q,s)=>s.json({ok:true,service:"luchamedia",uptime:Math.round(process.uptime())}));
+app.get("/api/channels",(_q,s)=>{try{s.set("Cache-Control","no-store");s.json({channels:resolver.channels()});}catch(e){s.status(500).json({error:e.message});}});
+app.get("/api/resolve/:code",async(q,s)=>{try{s.set("Cache-Control","no-store");s.json(await resolver.resolve(q.params.code));}catch(e){s.status(404).json({error:e.message});}});
+app.get("/api/diag",(_q,s)=>s.json(resolver.diag()));
+app.get("*",(_q,s)=>s.sendFile(path.join(__dirname,"public","index.html")));
+app.listen(PORT,"0.0.0.0",()=>console.log(`LUCHAMEDIA iniciado en 0.0.0.0:${PORT}`));
