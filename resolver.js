@@ -90,13 +90,6 @@ function findStreamBridge(e) {
     return t ? t[0] : "";
 }
 
-// NUEVA FUNCIÓN PARA EXTRAER DE LA18HD
-function findLa18Url(html) {
-    // Busca la URL del m3u8 con token dentro del código de la18hd
-    var match = /src\s*:\s*["'](https?:\/\/[^"']+\.m3u8\?token=[^"']+)["']/i.exec(html);
-    return match ? match[1] : "";
-}
-
 function expiryFromToken(e) {
     var t = /token=([^&]+)/.exec(e || "");
     if (!t) return 0;
@@ -118,59 +111,38 @@ function store(e, t, r) {
 function resolve(e, t, r) {
     var s = String(e || "").replace(/^tvplus:/i, "").toLowerCase(), o = !(!r || !r.force), n = cacheGet(s);
     if (n && (!o || now() - (n.at || 0) < FORCE_KEEP_MS)) return t(null, { url: n.url, headers: n.headers, isHls: !0 });
-    if (!o && hostDeadUntil && now() < hostDeadUntil) return t(new Error("Fuente temporalmente fuera de línea"));
+    if (!o && hostDeadUntil && now() < hostDeadUntil) return t(new Error("Fuente TvPlus temporalmente fuera de línea"));
+    if (!o && deadUntil[s] && now() < deadUntil[s]) return t(new Error("Señal TvPlus no disponible en la fuente (" + s + "); se reintenta en 1 minuto"));
     
-    // --- LÓGICA PARA LA18HD (Prioridad si el canal está en su lista) ---
-    // Si quieres probar la18hd, descomenta la siguiente sección y pon los canales que tenga la18hd
-    /*
-    var la18Url = "https://la18hd.su/vivo/canales.php?stream=" + s;
-    httpGet(la18Url, {"User-Agent": "Mozilla/5.0"}, 5000, function(err, html, status) {
-        if (err || status !== 200) return t(new Error("Error al conectar con La18HD"));
-        var m3u8Url = findLa18Url(html);
-        if (m3u8Url) {
-            var stored = store(s, m3u8Url, la18Url);
-            return t(null, { url: stored.url, headers: stored.headers, isHls: !0 });
-        }
-        // Si falla, sigue con TvPlus
-        fallbackTvPlus();
-    });
-    */
-    // ------------------------------------------------------------------
-
-    // Lógica original de TvPlus
-    fallbackTvPlus();
-
-    function fallbackTvPlus() {
-        if (!o && deadUntil[s] && now() < deadUntil[s]) return t(new Error("Señal no disponible (" + s + "); reintenta en 1 min"));
-        var p, a = "https://www.tvplusgratis.org/" + s + "-en-vivo.php";
-        for (p = 0; p < CHANNELS.length; p++) if (CHANNELS[p].code === s) { a = CHANNELS[p].page; break; }
-        var _bAll = ["live", "live2", "live3", "live4"], _bBest = tv._bestBridge || "live",
-            i = [_bBest].concat(_bAll.filter(function(x) { return x !== _bBest })), l = "",
-            c = function(e) { lastError = String(e || "").slice(0, 160), deadUntil[s] = now() + 6e4, t(new Error(lastError || "No se pudo resolver (" + s + ")")) },
-            u = function(e, r) { var o = store(s, e, r); t(null, { url: o.url, headers: o.headers, isHls: !0 }) },
-            v = function(e) {
-                if (e >= i.length) return c("Señal no disponible en la fuente (" + s + ")" + (l ? " [" + l + "]" : ""));
-                var t = "https://www.tvplusgratis.org/" + i[e] + "/core.php?canal=" + s;
-                httpGet(t, { "User-Agent": "Mozilla/5.0", Referer: a, Accept: "text/html,*/*" }, 3500, function(r, s, o) {
-                    if (r || 200 !== o || !s) return l = r ? r.message : "bridge HTTP " + o, 
-                        r && /tiempo agotado|timed out|ECONNREFUSED|ETIMEDOUT/i.test(r.message) ? (hostDeadUntil = now() + 6e4, c("Servidor no responde (" + r.message + ")")) : v(e + 1);
-                    var n = decodeHtml(s), p = findPlaylist(n);
-                    if (p) return tv._bestBridge = i[e], u(p, t);
-                    var i = findStreamBridge(n);
-                    if (!i) return l = "sin stream.php", v(e + 1);
-                    httpGet(i, { "User-Agent": "Mozilla/5.0", Referer: a, Accept: "text/html,*/*" }, 6e3, function(t, r, s) {
-                        if (t || 200 !== s || !r) return l = t ? t.message : "stream.php HTTP " + s, v(e + 1);
-                        var o = findPlaylist(decodeHtml(r));
-                        if (!o) return l = "sin playlist", v(e + 1);
-                        httpGet(o, { "User-Agent": "Mozilla/5.0", Referer: i }, 6e3, function(t, r, s) {
-                            if (!t && 200 === s && r && /#EXTM3U/i.test(r)) return tv._bestBridge = i[e], u(o, i);
-                            l = "manifiesto HTTP " + (t ? "error" : s), v(e + 1);
-                        });
+    var p, a = "https://www.tvplusgratis.org/" + s + "-en-vivo.php";
+    for (p = 0; p < CHANNELS.length; p++) if (CHANNELS[p].code === s) { a = CHANNELS[p].page; break; }
+    
+    var _bAll = ["live", "live2", "live3", "live4"], _bBest = tv._bestBridge || "live",
+        i = [_bBest].concat(_bAll.filter(function(x) { return x !== _bBest })), l = "",
+        c = function(e) { lastError = String(e || "").slice(0, 160), deadUntil[s] = now() + 6e4, t(new Error(lastError || "No se pudo resolver señal TvPlus (" + s + ")")) },
+        u = function(e, r) { var o = store(s, e, r); t(null, { url: o.url, headers: o.headers, isHls: !0 }) },
+        v = function(e) {
+            if (e >= i.length) return c("Señal TvPlus no disponible en la fuente (" + s + ")" + (l ? " [" + l + "]" : ""));
+            var t = "https://www.tvplusgratis.org/" + i[e] + "/core.php?canal=" + s;
+            httpGet(t, { "User-Agent": "Mozilla/5.0", Referer: a, Accept: "text/html,*/*" }, 3500, function(r, s, o) {
+                if (r || 200 !== o || !s) return l = r ? r.message : "bridge HTTP " + o, 
+                    r && /tiempo agotado|timed out|ECONNREFUSED|ETIMEDOUT/i.test(r.message) ? (hostDeadUntil = now() + 6e4, c("Servidor TvPlus no responde (" + r.message + ")")) : v(e + 1);
+                var n = decodeHtml(s), p = findPlaylist(n);
+                if (p) return tv._bestBridge = i[e], u(p, t);
+                var i = findStreamBridge(n);
+                if (!i) return l = "sin stream.php", v(e + 1);
+                httpGet(i, { "User-Agent": "Mozilla/5.0", Referer: a, Accept: "text/html,*/*" }, 6e3, function(t, r, s) {
+                    if (t || 200 !== s || !r) return l = t ? t.message : "stream.php HTTP " + s, v(e + 1);
+                    var o = findPlaylist(decodeHtml(r));
+                    if (!o) return l = "sin playlist", v(e + 1);
+                    httpGet(o, { "User-Agent": "Mozilla/5.0", Referer: i }, 6e3, function(t, r, s) {
+                        if (!t && 200 === s && r && /#EXTM3U/i.test(r)) return tv._bestBridge = i[e], u(o, i);
+                        l = "manifiesto HTTP " + (t ? "error" : s), v(e + 1);
                     });
                 });
-            };
-        v(0);
-    }
+            });
+        };
+    v(0);
 }
 
 function diag() {
