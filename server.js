@@ -7,17 +7,14 @@ const PORT = process.env.PORT || 3000;
 
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Ruta de salud
 app.get('/health', (req, res) => {
     res.status(200).send('OK');
 });
 
-// Lista de canales
 app.get('/api/channels', (req, res) => {
     res.json(resolver.channels);
 });
 
-// API que consulta el reproductor
 app.get('/api/resolve/:code', (req, res) => {
     const code = req.params.code;
     const force = req.query.force === 'true';
@@ -25,9 +22,11 @@ app.get('/api/resolve/:code', (req, res) => {
     resolver.resolve(code, (err, result) => {
         if (err) return res.status(404).json({ error: err.message });
 
-        // Volvemos a usar Cloudflare para probar
+        // Usamos Cloudflare, pero le enviamos un Referer falso de Google
         const cloudflareWorkerUrl = 'https://hls-proxy.entretenimientogaran.workers.dev';
-        const finalUrl = `${cloudflareWorkerUrl}/?url=${encodeURIComponent(result.url)}&ref=${encodeURIComponent(result.headers.Referer)}`;
+        const fakeReferer = 'https://www.google.com/';
+        
+        const finalUrl = `${cloudflareWorkerUrl}/?url=${encodeURIComponent(result.url)}&ref=${encodeURIComponent(fakeReferer)}`;
         
         res.json({
             url: finalUrl,
