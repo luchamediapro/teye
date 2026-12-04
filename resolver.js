@@ -10,7 +10,7 @@ var MAX_BODY = 4e6,
     REQUEST_TIMEOUT = 3500,
     FORCE_KEEP_MS = 6e5,
     CHANNELS = [
-        {name:"DSports / DirecTV Sports",code:"directvsports",page:"https://www.tvplusgratis.org/directv-sports-en-vivo.php"},
+        {name:"DSports / DirecTV Sports",code:"directvsports",page:"https://embed.saohgdassregions.com/embed2/"},
         {name:"DSports 2",code:"directvsports2",page:"https://www.tvplusgratis.org/directv-sports-2-en-vivo.php"},
         {name:"DSports +",code:"directvsportsplus",page:"https://www.tvplusgratis.org/directv-sports-plus-en-vivo.php"},
         {name:"ESPN",code:"espn",page:"https://www.tvplusgratis.org/espn-en-vivo.php"},
